@@ -44,8 +44,17 @@ func TestValidateCreateGatewayRequest(t *testing.T) {
 		Header:        "Authorization",
 		CredentialUri: "ate-secret://k8s.io/default/default/token/value",
 	}}}
+	actorJWTHeader := &ateapipb.CredentialHeader{
+		Header:   "Authorization",
+		Prefix:   "Bearer ",
+		ActorJwt: &ateapipb.ActorJwtSource{Audiences: []string{"http://llm.example.svc"}, ExpirationSeconds: 300},
+	}
+	actorJWT := &ateapipb.HttpRuleEffects{ReplaceHeaders: []*ateapipb.CredentialHeader{actorJWTHeader}}
 	port443 := &ateapipb.Ports{Numbers: []int32{443}}
 	rule := field.NewPath("gateway", "spec", "egress").Index(0)
+	httpCredential := func(i int) field.ErrorList {
+		return field.ErrorList{field.Forbidden(rule.Child("http", "effects", "replace_headers").Index(i).Child("credential_uri"), "")}
+	}
 	hostname := func(kind string, i int) field.ErrorList {
 		return field.ErrorList{field.Invalid(rule.Child(kind, "hostnames").Index(i), nil, "")}
 	}
@@ -64,7 +73,26 @@ func TestValidateCreateGatewayRequest(t *testing.T) {
 		{name: "passthrough with every port", req: passthrough(&ateapipb.Ports{All: &ateapipb.AllPorts{}}, "db.example.com")},
 		{name: "names that resemble denied ones", req: https(nil, "notlocalhost", "1.example.com")},
 		{name: "every host", req: https(nil, "*"), want: hostname("https", 0)},
-		{name: "credential over http", req: http(credential, "api.example.com"), want: field.ErrorList{field.Forbidden(rule.Child("http", "effects", "replace_headers"), "")}},
+		{name: "actor JWT over https", req: https(actorJWT, "api.example.com")},
+		{name: "actor JWT over http", req: http(actorJWT, "llm.example.svc")},
+		{name: "credential over http", req: http(credential, "api.example.com"), want: httpCredential(0)},
+		{
+			name: "credential after an actor JWT over http",
+			req: http(&ateapipb.HttpRuleEffects{ReplaceHeaders: []*ateapipb.CredentialHeader{
+				actorJWTHeader,
+				{Header: "x-api-key", CredentialUri: "ate-secret://k8s.io/default/default/token/value"},
+			}}, "llm.example.svc"),
+			want: httpCredential(1),
+		},
+		{
+			name: "header with both a credential and an actor JWT over http",
+			req: http(&ateapipb.HttpRuleEffects{ReplaceHeaders: []*ateapipb.CredentialHeader{{
+				Header:        "Authorization",
+				CredentialUri: "ate-secret://k8s.io/default/default/token/value",
+				ActorJwt:      actorJWTHeader.GetActorJwt(),
+			}}}, "llm.example.svc"),
+			want: httpCredential(0),
+		},
 		{name: "rule without a kind", req: gateway(&ateapipb.EgressRule{}), want: field.ErrorList{field.Invalid(rule, nil, "")}},
 		{
 			name: "rule with two kinds",

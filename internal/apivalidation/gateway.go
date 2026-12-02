@@ -61,9 +61,14 @@ func ValidateCustom_GatewaySpec_Egress(_ context.Context, _ operation.Operation,
 			continue
 		}
 		rulePath := fldPath.Index(i).Child(kind)
-		credential := len(effects.GetReplaceHeaders()) > 0
-		if credential && kind == "http" {
-			errs = append(errs, field.Forbidden(rulePath.Child("effects", "replace_headers"), "may not be set on an http rule: the credential would be sent in cleartext"))
+		// An actor JWT is minted for the destination to read, bound to its
+		// audiences and short-lived. A stored credential is a long-lived secret.
+		if kind == "http" {
+			for j, header := range effects.GetReplaceHeaders() {
+				if header.GetCredentialUri() != "" {
+					errs = append(errs, field.Forbidden(rulePath.Child("effects", "replace_headers").Index(j).Child("credential_uri"), "may not be set on an http rule: the credential would be sent in cleartext; an http rule can inject only actor_jwt"))
+				}
+			}
 		}
 		for j, name := range hostnames {
 			if reason := deniedEgressHostname(name); reason != "" {

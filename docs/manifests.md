@@ -235,7 +235,7 @@ Each entry of `spec.egress` is an Agent Substrate `EgressRule` and sets exactly 
 
 ### Injecting credentials
 
-`effects.replaceHeaders` adds a credential to matching requests outside the sandbox, so the task never holds it. The task sends the header with any placeholder value, and the egress gateway replaces that value with `prefix` followed by the credential that `credentialUri` names. A request that does not send the header is forwarded unchanged. Only an `https` rule can inject a credential. Every host the rule matches gets it, including each host a wildcard hostname matches, so use a wildcard only where every host under it should receive the credential.
+`effects.replaceHeaders` adds a credential to matching requests outside the sandbox, so the task never holds it. The task sends the header with any placeholder value, and the egress gateway replaces that value with `prefix` followed by the credential that `credentialUri` names. A request that does not send the header is forwarded unchanged. Only an `https` rule can inject a credential that `credentialUri` names; an `http` rule can inject only an actor JWT, described below. Every host the rule matches gets it, including each host a wildcard hostname matches, so use a wildcard only where every host under it should receive the credential.
 
 A tool sends the header only when it has a key, so give it a placeholder: set the variable it reads its key from to any value, in the task's `spec.env` or in the image. For the gateway above:
 
@@ -250,6 +250,8 @@ spec:
 
 `credentialUri` has the form `ate-secret://<provider>/<path>` and is resolved by a credential provider registered with Agent Substrate. For the bundled Kubernetes Secrets provider it is `ate-secret://k8s.io/default/<namespace>/<secret>/<key>`. That provider denies by default: matching requests get a 403 until a cluster admin grants the task's atespace the Secret's namespace in the `k8s-credential-provider-namespace-policy` ConfigMap in `ate-system`. A grant can be limited to Secrets with given labels, such as `ax.io/credential: "true"`, so that other Secrets in that namespace stay out of reach. See Substrate's [egress credential injection](https://github.com/agent-substrate/substrate/blob/v1.0.0/docs/guides/egress-credential-injection.md) guide.
 
+A header can set `actorJwt` in place of `credentialUri`, to inject a JWT that Agent Substrate mints for the task's actor: see Substrate's [actor JWTs](https://github.com/agent-substrate/substrate/blob/v1.0.0/docs/guides/egress-credential-injection.md#actor-jwts). An `http` rule can use it for a destination that is reached over cleartext HTTP because something else encrypts the connection, such as a service mesh. Without that, anyone on the path can read the JWT and replay it to the same audience until it expires, so prefer an `https` rule and keep `expirationSeconds` short.
+
 ### What `ax apply` rejects
 
 `ax apply` rejects a rule that:
@@ -257,7 +259,7 @@ spec:
 - uses `*` alone as a hostname, which would match every host, including hosts inside the cluster;
 - names an IP address;
 - names `localhost` or a name under it, which would be the egress gateway's own: a task reaches its own localhost without a rule;
-- replaces headers in an `http` rule, where the credential would travel in cleartext;
+- replaces a header in an `http` rule with a credential that `credentialUri` names, which would travel in cleartext;
 - is a `tlsPassthrough` rule without `ports`.
 
 A hostname can name a service inside the cluster, such as `git-mcp.default.svc.cluster.local`: the egress gateway resolves it and connects from inside the cluster. Name only the hosts the task should reach.
